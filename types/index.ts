@@ -39,6 +39,9 @@ export interface Membership {
   outstandingFine: number;
   userName: string;
   userEmail: string;
+    // Saved when the chairperson confirms an exit. Positive = the group pays the member.
+  settlementAmount?: number;
+  settlementDirection?: 'group_owes_member' | 'member_owes_group' | 'settled';
 }
 
 export interface Cycle {

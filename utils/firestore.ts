@@ -464,21 +464,79 @@ export async function requestExit(membershipId: string): Promise<void> {
   console.log('[Firestore] requestExit success');
 }
 
-export async function processExit(membershipId: string): Promise<void> {
+// What would this member be owed (or owe) if they left now?
+export async function getSettlementPreview(
+  member: Pick<Membership, 'userId' | 'chamaId' | 'totalContributed' | 'outstandingFine'>
+): Promise<Settlement> {
+  const payouts = await getChamaPayouts(member.chamaId);
+  const payoutsReceived = payouts
+    .filter((p) => p.userId === member.userId)
+    .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+  return computeSettlement({
+    totalContributed: member.totalContributed || 0,
+    payoutsReceived,
+    outstandingFine: member.outstandingFine || 0,
+  });
+}
+
+// Confirms an exit: works out the settlement, takes the member out of the current payout queue
+// (so the rotation is never stuck waiting for someone who has left), then saves everything.
+export async function processExit(membershipId: string): Promise<Settlement> {
   console.log('[Firestore] processExit:', membershipId);
   const memberRef = doc(db, 'memberships', membershipId);
   const memberSnap = await getDoc(memberRef);
   if (!memberSnap.exists()) throw new Error('Membership not found');
   const memberData = memberSnap.data() as Membership;
 
+  // 1. Settlement, from the stored records.
+  const settlement = await getSettlementPreview(memberData);
+
+  // 2. Remove them from the active cycle if they are still waiting for a payout.
+  const chamaRef = doc(db, 'chamas', memberData.chamaId);
+  const chamaSnap = await getDoc(chamaRef);
+  const chamaData = chamaSnap.exists() ? (chamaSnap.data() as Chama) : null;
+  let cycleFinished = false;
+
+  if (chamaData?.currentCycleId) {
+    const cycleRef = doc(db, 'cycles', chamaData.currentCycleId);
+    const cycleSnap = await getDoc(cycleRef);
+    if (cycleSnap.exists()) {
+      const cycle = cycleSnap.data() as Cycle;
+      const alreadyPaid = cycle.completedPayouts.includes(memberData.userId);
+      const stillQueued = cycle.payoutQueue.includes(memberData.userId);
+      if (cycle.status === 'active' && stillQueued && !alreadyPaid) {
+        const newQueue = cycle.payoutQueue.filter((id) => id !== memberData.userId);
+        // If everyone left in the queue has already been paid, this cycle is now complete.
+        cycleFinished = newQueue.length === cycle.completedPayouts.length;
+        await updateDoc(cycleRef, {
+          payoutQueue: newQueue,
+          payoutAmount: chamaData.contributionAmount * newQueue.length,
+          ...(cycleFinished ? { status: 'completed', endDate: new Date().toISOString() } : {}),
+        });
+      }
+    }
+  }
+
+  // 3. Mark them as exited and keep the settlement on their record.
   await updateDoc(memberRef, {
     status: 'exited',
     exitedAt: new Date().toISOString(),
+    settlementAmount: settlement.net,
+    settlementDirection: settlement.direction,
   });
-  await updateDoc(doc(db, 'chamas', memberData.chamaId), {
-    memberCount: increment(-1),
-  });
-  console.log('[Firestore] processExit success');
+  await updateDoc(chamaRef, { memberCount: increment(-1) });
+
+  // 4. If their exit finished the cycle, start the next one with whoever is still active.
+  if (cycleFinished) {
+    const activeSnap = await getDocs(
+      query(collection(db, 'memberships'), where('chamaId', '==', memberData.chamaId), where('status', '==', 'active'))
+    );
+    const remaining = activeSnap.docs.map((d) => d.data().userId as string);
+    if (remaining.length > 0) await startNewCycle(memberData.chamaId, remaining);
+  }
+
+  console.log('[Firestore] processExit success:', settlement.direction, settlement.amount);
+  return settlement;
 }
 
 // ─── Demo Fallback Data for UI Preview ───────────────────────────────────────
