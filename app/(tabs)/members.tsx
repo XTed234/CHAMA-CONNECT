@@ -25,9 +25,11 @@ import {
   rejectMember,
   requestExit,
   processExit,
+  getSettlementPreview,
   formatKES,
   formatDate,
 } from '@/utils/firestore';
+import { describeSettlement } from '@/utils/settlement';
 import { Membership, MembershipStatus } from '@/types';
 
 type FilterTab = 'all' | 'active' | 'pending' | 'exit_requested' | 'exited';
@@ -133,11 +135,23 @@ export default function MembersScreen() {
     );
   };
 
-  const handleProcessExit = async (membershipId: string, memberName: string) => {
+   const handleProcessExit = async (membershipId: string, memberName: string) => {
     console.log('[Members] Process exit:', membershipId, memberName);
+
+    // Show the settlement before the chairperson confirms.
+    let summary = '';
+    try {
+      const target = members.find((m) => m.id === membershipId);
+      if (target) {
+        summary = describeSettlement(await getSettlementPreview(target), { viewer: 'chairperson', name: memberName });
+      }
+    } catch (err) {
+      console.error('[Members] Settlement preview error:', err);
+    }
+
     Alert.alert(
       'Process exit',
-      `Confirm exit for ${memberName}? This will remove them from the chama.`,
+      `Confirm exit for ${memberName}?\n\n${summary}\n\nIf they are still waiting for a payout, they will be removed from the current queue.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -146,9 +160,10 @@ export default function MembersScreen() {
           onPress: async () => {
             setActionLoading(membershipId);
             try {
-              await processExit(membershipId);
+              const settlement = await processExit(membershipId);
               await loadMembers();
               refreshChama();
+              Alert.alert('Exit processed', describeSettlement(settlement, { viewer: 'chairperson', name: memberName }));
             } catch (err) {
               console.error('[Members] Process exit error:', err);
               Alert.alert('Error', 'Could not process exit. Try again.');
@@ -161,12 +176,21 @@ export default function MembersScreen() {
     );
   };
 
-  const handleRequestExit = async () => {
+
+    const handleRequestExit = async () => {
     if (!membership) return;
     console.log('[Members] Request exit for membership:', membership.id);
+
+    let summary = '';
+    try {
+      summary = describeSettlement(await getSettlementPreview(membership), { viewer: 'member' });
+    } catch (err) {
+      console.error('[Members] Settlement preview error:', err);
+    }
+
     Alert.alert(
       'Request to leave',
-      'Are you sure you want to request to leave this chama? The chairperson will need to approve your exit.',
+      `${summary}\n\nThe chairperson will need to approve your exit.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {

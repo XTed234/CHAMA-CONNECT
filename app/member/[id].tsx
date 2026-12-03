@@ -22,9 +22,11 @@ import {
   approveMember,
   rejectMember,
   processExit,
+  getSettlementPreview,
   formatKES,
   formatDate,
 } from '@/utils/firestore';
+import { describeSettlement } from '@/utils/settlement';
 import { Membership, Contribution, Fine, Cycle } from '@/types';
 import { CreditCard, AlertTriangle, Check, X, LogOut } from 'lucide-react-native';
 
@@ -109,30 +111,44 @@ export default function MemberDetailScreen() {
     ]);
   };
 
-  const handleProcessExit = async () => {
+   const handleProcessExit = async () => {
     if (!membership) return;
-    console.log('[MemberDetail] Process exit:', membership.id);
-    Alert.alert('Process exit', `Confirm exit for ${membership.userName}?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Confirm exit',
-        style: 'destructive',
-        onPress: async () => {
-          setActionLoading(true);
-          try {
-            await processExit(membership.id);
-            setMembership({ ...membership, status: 'exited' });
-            refreshChama();
-          } catch (err) {
-            console.error('[MemberDetail] Process exit error:', err);
-            Alert.alert('Error', 'Could not process exit.');
-          } finally {
-            setActionLoading(false);
-          }
+    console.log('[MemberDetail] Process exit:', membership.id, membership.userName);
+
+    let summary = '';
+    try {
+      summary = describeSettlement(await getSettlementPreview(membership), { viewer: 'chairperson', name: membership.userName });
+    } catch (err) {
+      console.error('[MemberDetail] Settlement preview error:', err);
+    }
+
+    Alert.alert(
+      'Process exit',
+      `Confirm exit for ${membership.userName}?\n\n${summary}\n\nIf they are still waiting for a payout, they will be removed from the current queue.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Confirm exit',
+          style: 'destructive',
+          onPress: async () => {
+            setActionLoading(true);
+            try {
+              const settlement = await processExit(membership.id);
+              setMembership({ ...membership, status: 'exited' });
+              refreshChama();
+              Alert.alert('Exit processed', describeSettlement(settlement, { viewer: 'chairperson', name: membership.userName }));
+            } catch (err) {
+              console.error('[MemberDetail] Process exit error:', err);
+              Alert.alert('Error', 'Could not process exit. Try again.');
+            } finally {
+              setActionLoading(false);
+            }
+          },
         },
-      },
-    ]);
+      ]
+    );
   };
+
 
   if (loading) {
     return (
