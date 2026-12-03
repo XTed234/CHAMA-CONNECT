@@ -44,6 +44,7 @@ import {
   formatDate,
 } from '@/utils/firestore';
 import { Cycle, Membership, Contribution, Fine } from '@/types';
+import { DEMO_MODE } from '@/config/appConfig';
 
 function AnimatedListItem({ index, children }: { index: number; children: React.ReactNode }) {
   const opacity = useRef(new Animated.Value(0)).current;
@@ -93,14 +94,18 @@ export default function HomeScreen() {
       ]);
       let activeCycle = cycleData;
       let activeMembers = membersData;
-      if (activeCycle && user && !activeCycle.payoutQueue.includes(user.uid)) {
-        activeCycle = {
-          ...activeCycle,
-          payoutQueue: [user.uid, ...activeCycle.payoutQueue],
-        };
-      }
-      if (activeMembers && user && membership && !activeMembers.some((m) => m.userId === user.uid)) {
-        activeMembers = [membership, ...activeMembers];
+      // Demo mode only: put the signed-in user into the sample queue so the preview looks complete.
+      // With real data this must NOT happen, or a member approved mid-cycle would appear in a queue they are not in.
+      if (DEMO_MODE) {
+        if (activeCycle && user && !activeCycle.payoutQueue.includes(user.uid)) {
+          activeCycle = {
+            ...activeCycle,
+            payoutQueue: [user.uid, ...activeCycle.payoutQueue],
+          };
+        }
+        if (activeMembers && user && membership && !activeMembers.some((m) => m.userId === user.uid)) {
+          activeMembers = [membership, ...activeMembers];
+        }
       }
       setCycle(activeCycle);
       setMembers(activeMembers);
