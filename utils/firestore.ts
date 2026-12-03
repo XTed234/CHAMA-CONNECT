@@ -16,6 +16,8 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/config/firebase';
 import { DEMO_MODE } from '@/config/appConfig';
+import { computeSettlement, Settlement } from '@/utils/settlement';
+import { shouldFine } from '@/utils/fines';
 import { Chama, Membership, Cycle, Contribution, Fine, Payout } from '@/types';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -372,23 +374,25 @@ export async function markFinePaid(fineId: string, userId: string, chamaId: stri
   console.log('[Firestore] markFinePaid success');
 }
 
-export async function checkAndApplyFines(chamaId: string): Promise<void> {
-  console.log('[Firestore] checkAndApplyFines for chama:', chamaId);
+export interface FineCheckResult {
+  checked: number; // members who owed a contribution this cycle
+  fined: number; // members fined by this run
+  skippedReason?: string;
+}
+
+// Fines every member who is short once the due date has passed. Safe to run as often as you like:
+// a member is never fined twice for the same cycle. `asOf` lets the demo pretend time has passed.
+export async function checkAndApplyFines(chamaId: string, asOf: Date = new Date()): Promise<FineCheckResult> {
+  console.log('[Firestore] checkAndApplyFines for chama:', chamaId, 'as of', asOf.toISOString());
   const chamaDoc = await getDoc(doc(db, 'chamas', chamaId));
-  if (!chamaDoc.exists()) return;
+  if (!chamaDoc.exists()) return { checked: 0, fined: 0, skippedReason: 'Chama not found.' };
   const chamaData = chamaDoc.data() as Chama;
-  if (!chamaData.currentCycleId) return;
+  if (!chamaData.currentCycleId) return { checked: 0, fined: 0, skippedReason: 'There is no active cycle yet.' };
 
   const cycleDoc = await getDoc(doc(db, 'cycles', chamaData.currentCycleId));
-  if (!cycleDoc.exists()) return;
+  if (!cycleDoc.exists()) return { checked: 0, fined: 0, skippedReason: 'Active cycle not found.' };
   const cycleData = cycleDoc.data() as Cycle;
-
-  const today = new Date();
-  const dueDate = new Date(today.getFullYear(), today.getMonth(), chamaData.contributionDayOfMonth);
-  if (today <= dueDate) {
-    console.log('[Firestore] checkAndApplyFines: not past due date yet');
-    return;
-  }
+  const cycleStart = new Date(cycleData.startDate);
 
   const membersQ = query(
     collection(db, 'memberships'),
@@ -397,37 +401,56 @@ export async function checkAndApplyFines(chamaId: string): Promise<void> {
   );
   const membersSnap = await getDocs(membersQ);
 
+  let checked = 0;
+  let fined = 0;
   for (const memberDoc of membersSnap.docs) {
     const memberData = memberDoc.data() as Membership;
-    const contribQ = query(
-      collection(db, 'contributions'),
-      where('userId', '==', memberData.userId),
-      where('cycleId', '==', chamaData.currentCycleId)
-    );
-    const contribSnap = await getDocs(contribQ);
-    const totalPaid = contribSnap.empty ? 0 : (contribSnap.docs[0].data().amount || 0);
 
-    if (totalPaid < chamaData.contributionAmount) {
-      // Check if fine already exists
-      const fineQ = query(
+    // Only members who are part of this cycle owe a contribution for it.
+    // Someone approved mid-cycle is not in the queue yet, so they are not fined for it.
+    if (!cycleData.payoutQueue.includes(memberData.userId)) continue;
+    checked += 1;
+
+    const contribSnap = await getDocs(
+      query(
+        collection(db, 'contributions'),
+        where('userId', '==', memberData.userId),
+        where('cycleId', '==', chamaData.currentCycleId)
+      )
+    );
+    const amountPaid = contribSnap.docs.reduce((sum, d) => sum + (Number(d.data().amount) || 0), 0);
+
+    const fineSnap = await getDocs(
+      query(
         collection(db, 'fines'),
         where('userId', '==', memberData.userId),
         where('cycleId', '==', chamaData.currentCycleId)
+      )
+    );
+
+    const due = shouldFine({
+      now: asOf,
+      cycleStart,
+      dueDay: chamaData.contributionDayOfMonth,
+      amountPaid,
+      amountRequired: chamaData.contributionAmount,
+      alreadyFined: !fineSnap.empty,
+    });
+
+    if (due) {
+      await applyFine(
+        memberData.userId,
+        chamaId,
+        chamaData.currentCycleId,
+        chamaData.fineAmount,
+        'Late contribution',
+        memberData.userName
       );
-      const fineSnap = await getDocs(fineQ);
-      if (fineSnap.empty) {
-        await applyFine(
-          memberData.userId,
-          chamaId,
-          chamaData.currentCycleId,
-          chamaData.fineAmount,
-          'Late contribution',
-          memberData.userName
-        );
-      }
+      fined += 1;
     }
   }
-  console.log('[Firestore] checkAndApplyFines complete');
+  console.log('[Firestore] checkAndApplyFines complete:', { checked, fined });
+  return { checked, fined };
 }
 
 // ─── Membership lifecycle ─────────────────────────────────────────────────────
