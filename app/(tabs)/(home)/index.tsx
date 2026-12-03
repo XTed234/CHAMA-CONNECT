@@ -6,6 +6,7 @@ import {
   Animated,
   RefreshControl,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -40,6 +41,7 @@ import {
   getUserContributions,
   getChamaContributions,
   getChamaFines,
+  checkAndApplyFines,
   formatKES,
   formatDate,
 } from '@/utils/firestore';
@@ -128,6 +130,43 @@ export default function HomeScreen() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Fine check (chairperson)
+const [fineCheckRunning, setFineCheckRunning] = useState(false);
+const lastFineCheck = useRef(0);
+
+const runFineCheck = useCallback(
+  async (asOf?: Date, silent = false) => {
+    if (!userChama || !isChairperson) return;
+    setFineCheckRunning(true);
+    try {
+      const result = await checkAndApplyFines(userChama.id, asOf);
+      lastFineCheck.current = Date.now();
+      if (!silent || result.fined > 0) {
+        Alert.alert(
+          'Fine check',
+          result.skippedReason ?? `Checked ${result.checked} member(s). ${result.fined} fine(s) applied.`
+        );
+      }
+      if (result.fined > 0) await loadData();
+    } catch (err) {
+      console.error('[Home] Fine check error:', err);
+      if (!silent) Alert.alert('Error', 'Could not run the fine check. Try again.');
+    } finally {
+      setFineCheckRunning(false);
+    }
+  },
+  [userChama, isChairperson, loadData]
+);
+
+// Runs by itself whenever the chairperson opens the dashboard (at most once every 10 minutes).
+useEffect(() => {
+  if (!isChairperson || !userChama || DEMO_MODE) return;
+  if (Date.now() - lastFineCheck.current < 10 * 60 * 1000) return;
+  runFineCheck(undefined, true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [isChairperson, userChama?.id]);
+
 
   const onRefresh = useCallback(async () => {
     console.log('[Home] Pull to refresh');
@@ -725,6 +764,42 @@ export default function HomeScreen() {
               ))}
             </View>
           </AnimatedListItem>
+
+          {/* Fine check */}
+<AnimatedListItem index={4}>
+  <View style={[cardStyle, { gap: 10 }]}>
+    <Text style={{ fontSize: 15, fontWeight: '700', color: colors.text, fontFamily: 'Nunito_700Bold' }}>
+      Fine check
+    </Text>
+    <Text style={{ fontSize: 12, color: colors.textSecondary, fontFamily: 'Nunito_400Regular' }}>
+      Members who have not paid by the due day are fined once per cycle. This runs by itself when you open the app, and you can run it now.
+    </Text>
+    <AnimatedPressable
+      onPress={() => runFineCheck()}
+      disabled={fineCheckRunning}
+      style={{ backgroundColor: colors.primary, borderRadius: 12, paddingVertical: 12, alignItems: 'center' }}
+    >
+      {fineCheckRunning ? (
+        <ActivityIndicator size='small' color={colors.white} />
+      ) : (
+        <Text style={{ color: colors.white, fontSize: 14, fontWeight: '700', fontFamily: 'Nunito_700Bold' }}>
+          Run fine check now
+        </Text>
+      )}
+    </AnimatedPressable>
+    {__DEV__ && (
+      <AnimatedPressable
+        onPress={() => runFineCheck(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000))}
+        disabled={fineCheckRunning}
+        style={{ borderRadius: 12, paddingVertical: 10, alignItems: 'center', borderWidth: 1, borderColor: colors.border }}
+      >
+        <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '600', fontFamily: 'Nunito_600SemiBold' }}>
+          Demo: check as if 30 days have passed
+        </Text>
+      </AnimatedPressable>
+    )}
+  </View>
+</AnimatedListItem>
 
           {/* No cycle state */}
           {!cycle && (
