@@ -3,7 +3,6 @@
 A mobile app that lets any chama (a Kenyan informal savings group) run its merry-go-round digitally: register and admit members, track contributions, fine late payers, run a fair payout rotation, and settle up when someone leaves. It is not tied to any one bank.
 
 Built with React Native (TypeScript) on Expo, with Firebase for sign-in and data.
-Final project, SWE3090, USIU-Africa.
 
 ## What it does
 
