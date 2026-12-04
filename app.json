@@ -2,7 +2,6 @@
   "expo": {
     "name": "CHAMA CONNECT",
     "slug": "chama-connect",
-    "owner": "blzone",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/logo_icon.png",
@@ -14,7 +13,7 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.blzone.chamaconnect",
+      "bundleIdentifier": "com.xt3d.chamaconnect",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       }
@@ -24,7 +23,7 @@
         "foregroundImage": "./assets/images/logo_icon.png",
         "backgroundColor": "#FFFFFF"
       },
-      "package": "com.blzone.chamaconnect"
+      "package": "com.xt3d.chamaconnect"
     },
     "web": {
       "favicon": "./assets/images/logo_icon.png",
@@ -44,8 +43,9 @@
     "extra": {
       "router": {},
       "eas": {
-        "projectId": "6e5d1158-83d8-452e-b939-cbeb88f4565f"
+        "projectId": "2d2e35d0-92e7-47c6-b545-bc5b06e94382"
       }
-    }
+    },
+    "owner": "xt3d"
   }
 }
